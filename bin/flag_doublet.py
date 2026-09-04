@@ -30,8 +30,8 @@ def main(args):
     input_h5ad = args.input
 
     ad = sc.read(input_h5ad)
-    if (ad.X.sum(0) > 0).sum() < ad.shape[1] * 0.2:
-        exit()
+#    if (ad.X.sum(0) > 0).sum() < ad.shape[1] * 0.2:
+#        exit()
 
     df = sk.run_scrublet(ad, inplace=False)
 
