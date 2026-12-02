@@ -14,6 +14,8 @@ import sys
 import warnings
 
 import anndata
+import h5py
+import pandas as pd
 import scanpy as sc
 import sctk as sk
 
@@ -49,6 +51,23 @@ def is_h5(path):
     return os.path.isfile(path) and os.path.realpath(path).endswith(".h5")
 
 
+# Cell Ranger names raw matrices differently in per_sample_outs (Cell Ranger multi).
+CELLRANGER_RAW_NAMES = ("raw_feature_bc_matrix", "sample_raw_feature_bc_matrix")
+
+
+def find_cellranger_raw(cr_gene_input):
+    """Return the raw matrix next to a Cell Ranger filtered matrix, or None."""
+    base = os.path.dirname(os.path.realpath(cr_gene_input))
+    for name in CELLRANGER_RAW_NAMES:
+        raw_h5 = os.path.join(base, f"{name}.h5")
+        if os.path.exists(raw_h5):
+            return raw_h5
+        raw_mtx = os.path.join(base, name)
+        if is_10x_mtx_dir(raw_mtx):
+            return raw_mtx
+    return None
+
+
 def resolve_gene_input(cr_gene_input, gather_mode, gene_matrix_level):
     """
     Resolve which matrix path to read based on input type and desired level.
@@ -78,24 +97,17 @@ def resolve_gene_input(cr_gene_input, gather_mode, gene_matrix_level):
         return input_mode, cr_gene_input
 
     input_mode = "cellranger"
-    if is_h5(cr_gene_input):
+    if is_h5(cr_gene_input) or os.path.isdir(cr_gene_input):
         if prefer_raw:
-            raw_h5 = os.path.join(os.path.dirname(os.path.realpath(cr_gene_input)), "raw_feature_bc_matrix.h5")
-            if os.path.exists(raw_h5):
-                return input_mode, raw_h5
-            raw_mtx = os.path.join(os.path.dirname(os.path.realpath(cr_gene_input)), "raw_feature_bc_matrix")
-            if is_10x_mtx_dir(raw_mtx):
-                return input_mode, raw_mtx
-        return input_mode, os.path.realpath(cr_gene_input)
-
-    if os.path.isdir(cr_gene_input):
-        if prefer_raw:
-            raw_h5 = os.path.join(os.path.dirname(os.path.realpath(cr_gene_input)), "raw_feature_bc_matrix.h5")
-            if os.path.exists(raw_h5):
-                return input_mode, raw_h5
-            raw_mtx = os.path.join(os.path.dirname(os.path.realpath(cr_gene_input)), "raw_feature_bc_matrix")
-            if is_10x_mtx_dir(raw_mtx):
-                return input_mode, raw_mtx
+            raw_path = find_cellranger_raw(cr_gene_input)
+            if raw_path is not None:
+                return input_mode, raw_path
+            logging.warning(
+                "No Cell Ranger raw matrix found next to %s; using the filtered matrix instead.",
+                os.path.realpath(cr_gene_input),
+            )
+        if is_h5(cr_gene_input):
+            return input_mode, os.path.realpath(cr_gene_input)
         return input_mode, cr_gene_input
 
     raise ValueError(f"Unrecognized gene matrix input: {cr_gene_input}")
@@ -184,6 +196,79 @@ def align_obs(main_ad, raw_ad, velo_ad=None):
     return selected, main_idx, raw_idx, None
 
 
+def read_feature_ids(path):
+    """Return the gene IDs listed in a 10x h5 file or matrix directory."""
+    path = os.path.realpath(path)
+    if is_h5(path):
+        with h5py.File(path, "r") as handle:
+            if "matrix" in handle:
+                return pd.Index(handle["matrix/features/id"][()].astype(str))
+            genome = next(iter(handle.keys()))  # Cell Ranger v2 h5 layout
+            return pd.Index(handle[genome]["genes"][()].astype(str))
+    for name in ("features.tsv.gz", "features.tsv", "genes.tsv.gz", "genes.tsv"):
+        features = os.path.join(path, name)
+        if os.path.exists(features):
+            ids = pd.read_csv(features, sep="\t", header=None, usecols=[0])[0]
+            return pd.Index(ids.astype(str))
+    raise ValueError(f"Could not find feature IDs in {path}")
+
+
+def read_gene_list(path):
+    """Read gene IDs or symbols from the first column of a text file."""
+    genes = set()
+    with open(path) as handle:
+        for line in handle:
+            value = line.strip().split(",")[0].split("\t")[0].strip()
+            if value and not value.startswith("#"):
+                genes.add(value)
+    if not genes:
+        raise ValueError(f"No genes found in {path}")
+    return genes
+
+
+def apply_keep_genes(ad, keep_genes, filtered_input):
+    """Restrict genes to the filtered-matrix features or a user gene list."""
+    if keep_genes == "all":
+        return ad
+
+    if "gene_ids" not in ad.var:
+        raise ValueError("--keep_genes needs gene IDs in the gathered matrix (var['gene_ids']).")
+
+    if keep_genes == "filtered":
+        keep_ids = read_feature_ids(filtered_input)
+        mask = ad.var["gene_ids"].astype(str).isin(keep_ids).to_numpy()
+        source = os.path.realpath(filtered_input)
+    else:
+        if not os.path.isfile(keep_genes):
+            raise FileNotFoundError(f"--keep_genes must be 'all', 'filtered' or a gene list file: {keep_genes}")
+        wanted = read_gene_list(keep_genes)
+        mask = (
+            ad.var["gene_ids"].astype(str).isin(wanted)
+            | ad.var["gene_name"].astype(str).isin(wanted)
+        ).to_numpy()
+        source = os.path.realpath(keep_genes)
+
+    if not mask.any():
+        raise ValueError(f"--keep_genes {keep_genes} kept no genes (source: {source}).")
+
+    logging.info(
+        "keep_genes=%s kept %d of %d genes (source: %s)",
+        keep_genes,
+        int(mask.sum()),
+        ad.n_vars,
+        source,
+    )
+    n_before = ad.n_vars
+    ad = ad[:, mask].copy()
+    ad.uns["keep_genes"] = {
+        "mode": "filtered" if keep_genes == "filtered" else "list",
+        "source": source,
+        "n_genes_before": n_before,
+        "n_genes_after": ad.n_vars,
+    }
+    return ad
+
+
 def gather_matrices(
     cr_gene_filtered_mtx,
     cr_velo_filtered_mtx,
@@ -191,6 +276,7 @@ def gather_matrices(
     gather_mode,
     cell_or_nuclei="cell",
     gene_matrix_level="auto",
+    keep_genes="all",
 ):
     requested_gather_mode = gather_mode
     gather_mode = resolve_gather_mode(gather_mode, cell_or_nuclei)
@@ -249,12 +335,14 @@ def gather_matrices(
         layers=layers,
     )
     ad.obs_names = selected_obs
+    if "gene_ids" not in ad.var and "gene_ids" in cr_gene_ad.var:
+        ad.var["gene_ids"] = cr_gene_ad.var["gene_ids"].to_numpy()
 
     for layer in ("spliced", "unspliced", "ambiguous"):
         if layer in ad.layers and hasattr(ad.layers[layer], "eliminate_zeros"):
             ad.layers[layer].eliminate_zeros()
 
-    return ad
+    return apply_keep_genes(ad, keep_genes, cr_gene_filtered_mtx)
 
 
 def main(args):
@@ -270,6 +358,7 @@ def main(args):
         gather_mode=args.gather_mode,
         cell_or_nuclei=args.cell_or_nuclei,
         gene_matrix_level=args.gene_matrix_level,
+        keep_genes=args.keep_genes,
     )
 
     if args.cell_or_nuclei is not None:
@@ -301,6 +390,15 @@ if __name__ == "__main__":
         default="auto",
         choices=["auto", "filtered", "raw"],
         help="Which expression matrix level to use for cr_gene input",
+    )
+    parser.add_argument(
+        "--keep_genes",
+        default="all",
+        help=(
+            "Genes to keep: 'all' keeps every feature in the main matrix, 'filtered' keeps "
+            "only features in the Cell Ranger/STARsolo filtered matrix (e.g. Flex probe-set "
+            "genes), or a path to a file with one gene ID or symbol per line [default: all]"
+        ),
     )
     args = parser.parse_args()
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python
-"""Run scVI integration with lower peak memory.
+"""Run scVI integration (or an unintegrated PCA/UMAP) with lower peak memory.
 
 This trains scVI on non-doublet, non-cell-cycle, HVG-subset data, then re-reads
 the input object and attaches cell-level integration outputs to the full-gene
-object.
+object. Without a batch key it computes PCA, neighbours and UMAP instead of
+scVI. An optional obs subset restricts every step to the selected cells.
 """
 
 import argparse
@@ -18,6 +19,7 @@ import joblib
 import matplotlib.pyplot as plt
 import anndata
 import numpy as np
+import pandas as pd
 import scanpy as sc
 import scvi
 from scipy import sparse
@@ -247,13 +249,45 @@ def read_minimal_view(source_ad, obs_idx, var_idx):
         )
 
 
-def get_training_masks(source_ad, from_scautoqc):
+def parse_subset_values(value):
+    """Split ';'-separated subset values, ignoring blanks."""
+    if value is None:
+        return []
+    return [item.strip() for item in str(value).split(";") if item.strip()]
+
+
+def get_subset_mask(source_ad, subset_key, subset_values):
+    """Return a cell mask for obs[subset_key] in subset_values (all cells if unset)."""
+    if subset_key is None and not subset_values:
+        return np.ones(source_ad.n_obs, dtype=bool)
+    if subset_key is None or not subset_values:
+        raise ValueError("--subset_key and --subset_values must be given together.")
+    if subset_key not in source_ad.obs:
+        raise KeyError(f"Subset key {subset_key!r} not found in adata.obs.")
+
+    labels = source_ad.obs[subset_key].astype(str)
+    missing = sorted(set(subset_values) - set(labels.unique()))
+    if missing:
+        raise ValueError(
+            f"Subset values {missing} not found in obs[{subset_key!r}]; "
+            f"available: {sorted(labels.unique())}"
+        )
+    mask = labels.isin(subset_values).to_numpy()
+    log(f"Subset {subset_key} in {subset_values}: {int(mask.sum())}/{mask.size} cells")
+    return mask
+
+
+def get_training_masks(source_ad, from_scautoqc, subset_key=None, subset_values=()):
     if from_scautoqc:
         keep_cells = ~source_ad.obs["stringent_doublet"].to_numpy()
         keep_genes = ~source_ad.var["cc"].to_numpy()
     else:
         keep_cells = np.ones(source_ad.n_obs, dtype=bool)
         keep_genes = np.ones(source_ad.n_vars, dtype=bool)
+
+    keep_cells = keep_cells & get_subset_mask(source_ad, subset_key, subset_values)
+    if not keep_cells.any():
+        raise ValueError("No cells left after doublet removal and subsetting.")
 
     log(
         "Training masks: "
@@ -415,13 +449,25 @@ def select_hvgs(
 
 
 def read_training_object(
-    obj_path, from_scautoqc, n_top_genes, hvg_strategy, hvg_batch_key, hvg_span
+    obj_path,
+    from_scautoqc,
+    n_top_genes,
+    hvg_strategy,
+    hvg_batch_key,
+    hvg_span,
+    batch_key=None,
+    subset_key=None,
+    subset_values=(),
 ):
     """Load only retained cells and selected HVGs for scVI training."""
     with log_step(f"Open input object backed: {obj_path}"):
         source_ad = sc.read_h5ad(obj_path, backed="r")
     try:
-        keep_cells, keep_genes = get_training_masks(source_ad, from_scautoqc)
+        if batch_key is not None and batch_key not in source_ad.obs:
+            raise KeyError(f"Batch key {batch_key!r} not found in adata.obs.")
+        keep_cells, keep_genes = get_training_masks(
+            source_ad, from_scautoqc, subset_key, subset_values
+        )
         with log_step(f"Select HVGs using strategy: {hvg_strategy}"):
             hvg_genes, hvg_info = select_hvgs(
                 source_ad,
@@ -439,6 +485,11 @@ def read_training_object(
         log("Closed backed input object", verbose=True)
 
     drop_unused_slots(train_ad)
+    # Subsetting can leave categories with no cells; drop them so scVI does not
+    # count empty batches and the output obs only lists categories present.
+    for column in train_ad.obs.columns:
+        if isinstance(train_ad.obs[column].dtype, pd.CategoricalDtype):
+            train_ad.obs[column] = train_ad.obs[column].cat.remove_unused_categories()
     train_hvg_info = hvg_info.reindex(train_ad.var_names)
     for column in hvg_info.columns:
         train_ad.var[column] = train_hvg_info[column].to_numpy()
@@ -462,7 +513,7 @@ def stash_cell_level_outputs(adata, hvg_info):
         "obsp": dict(adata.obsp.items()),
         "uns": {
             key: copy.deepcopy(adata.uns[key])
-            for key in ("neighbors", "umap")
+            for key in ("neighbors", "umap", "pca")
             if key in adata.uns
         },
     }
@@ -505,7 +556,22 @@ def attach_outputs_to_full_object(obj_path, outputs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--obj", required=True, help="path of the pooled h5ad")
-    parser.add_argument("--batch", required=True, help="batch key")
+    parser.add_argument(
+        "--batch",
+        default="",
+        help="obs column used as scVI batch key; empty or 'none' skips scVI and runs PCA/UMAP",
+    )
+    parser.add_argument(
+        "--name",
+        default="",
+        help="name added to output file names (e.g. scautoqc_integrated_<name>.h5ad)",
+    )
+    parser.add_argument("--subset_key", default="", help="obs column used to subset cells")
+    parser.add_argument(
+        "--subset_values",
+        default="",
+        help="';'-separated values of --subset_key to keep",
+    )
     parser.add_argument(
         "--n_top_genes",
         default=5000,
@@ -551,20 +617,24 @@ def main():
     args = parser.parse_args()
     global VERBOSE
     VERBOSE = args.verbose
+    batch_key = optional_obs_key(args.batch)
+    if batch_key is not None and batch_key.lower() == "none":
+        batch_key = None
+    method = "scvi" if batch_key is not None else "pca"
+    name = optional_obs_key(args.name)
+    subset_key = optional_obs_key(args.subset_key)
+    subset_values = parse_subset_values(args.subset_values)
     log(
         "integration.py started with "
-        f"obj={args.obj}, batch={args.batch}, n_top_genes={args.n_top_genes}, "
-        f"hvg_strategy={args.hvg_strategy}, hvg_batch_key={args.hvg_batch_key}, "
-        f"hvg_span={args.hvg_span}, from_scautoqc={args.from_scautoqc}"
+        f"obj={args.obj}, name={name}, method={method}, batch={batch_key}, "
+        f"subset_key={subset_key}, subset_values={subset_values}, "
+        f"n_top_genes={args.n_top_genes}, hvg_strategy={args.hvg_strategy}, "
+        f"hvg_batch_key={args.hvg_batch_key}, hvg_span={args.hvg_span}, "
+        f"from_scautoqc={args.from_scautoqc}"
     )
 
-    arches_params = dict(
-        n_layers=2,
-        use_layer_norm="both",
-        use_batch_norm="none",
-        encode_covariates=True,
-        dropout_rate=0.2,
-    )
+    def out_file(stem, ext):
+        return f"{stem}_{name}.{ext}" if name else f"{stem}.{ext}"
 
     from_scautoqc = str_to_bool(args.from_scautoqc)
     hvg_batch_key = optional_obs_key(args.hvg_batch_key)
@@ -578,13 +648,64 @@ def main():
             args.hvg_strategy,
             hvg_batch_key,
             hvg_span,
+            batch_key=batch_key,
+            subset_key=subset_key,
+            subset_values=subset_values,
         )
     gc.collect()
+
+    if method == "scvi":
+        run_scvi(train_ad, batch_key, out_file)
+    else:
+        run_pca(train_ad)
+
+    with log_step("Compute UMAP"):
+        sc.tl.umap(train_ad, min_dist=0.3)
+
+    with log_step("Stash cell-level integration outputs"):
+        outputs = stash_cell_level_outputs(train_ad, hvg_info)
+    outputs["uns"]["integration_params"] = {
+        "name": name or "",
+        "method": method,
+        "batch_key": batch_key or "",
+        "subset_key": subset_key or "",
+        "subset_values": ";".join(subset_values),
+        "n_cells": int(train_ad.n_obs),
+        "n_hvgs": int(train_ad.n_vars),
+        "n_top_genes": int(args.n_top_genes),
+        "hvg_strategy": args.hvg_strategy,
+        "hvg_batch_key": hvg_batch_key or "",
+        "hvg_span": float(hvg_span),
+    }
+
+    del train_ad, hvg_info
+    gc.collect()
+
+    with log_step("Attach outputs to full-gene object"):
+        out_ad = attach_outputs_to_full_object(args.obj, outputs)
+    del outputs
+    gc.collect()
+
+    output_h5ad = out_file("scautoqc_integrated", "h5ad")
+    with log_step(f"Write {output_h5ad}"):
+        out_ad.write(output_h5ad, compression="gzip")
+    log("integration.py finished")
+
+
+def run_scvi(train_ad, batch_key, out_file):
+    """Train scVI on the training object and add X_scvi and neighbours."""
+    arches_params = dict(
+        n_layers=2,
+        use_layer_norm="both",
+        use_batch_norm="none",
+        encode_covariates=True,
+        dropout_rate=0.2,
+    )
 
     with log_step("Set up SCVI AnnData registry"):
         scvi.model.SCVI.setup_anndata(
             train_ad,
-            batch_key=args.batch,
+            batch_key=batch_key,
             continuous_covariate_keys=["log1p_n_counts", "percent_mito"],
         )
 
@@ -601,46 +722,39 @@ def main():
         )
 
     with log_step("Write scVI model pickle"):
-        joblib.dump(
-            vae,
-            "scvi_model.pkl",
-        )
+        joblib.dump(vae, out_file("scvi_model", "pkl"))
 
     with log_step("Write ELBO training plot"):
-        plt.plot(vae.history["elbo_train"])[0].figure.savefig("elbo_training.png")
+        plt.plot(vae.history["elbo_train"])[0].figure.savefig(out_file("elbo_training", "png"))
         plt.close("all")
 
     with log_step("Calculate latent representation"):
         train_ad.obsm["X_scvi"] = vae.get_latent_representation()
 
     with log_step("Write X_scVI embedding pickle"):
-        joblib.dump(
-            train_ad.obsm["X_scvi"],
-            "Xscvi_embed.pkl",
-        )
+        joblib.dump(train_ad.obsm["X_scvi"], out_file("Xscvi_embed", "pkl"))
+
+    del vae
+    gc.collect()
 
     with log_step("Compute neighbors from X_scvi"):
         sc.pp.neighbors(train_ad, use_rep="X_scvi")
-    with log_step("Compute UMAP"):
-        sc.tl.umap(train_ad, min_dist=0.3)
 
-    with log_step("Stash cell-level integration outputs"):
-        outputs = stash_cell_level_outputs(train_ad, hvg_info)
 
-    del train_ad, hvg_info, vae
-    gc.collect()
+def run_pca(train_ad):
+    """Normalise HVG counts, run PCA and add X_pca and neighbours (no integration)."""
+    with log_step("Normalise, log1p and scale HVG counts"):
+        train_ad.X = train_ad.X.astype(np.float32)
+        sc.pp.normalize_total(train_ad, target_sum=1e4)
+        sc.pp.log1p(train_ad)
+        sc.pp.scale(train_ad, max_value=10)
 
-    with log_step("Attach outputs to full-gene object"):
-        out_ad = attach_outputs_to_full_object(args.obj, outputs)
-    del outputs
-    gc.collect()
+    n_comps = min(50, train_ad.n_obs - 1, train_ad.n_vars - 1)
+    with log_step(f"Compute PCA ({n_comps} components)"):
+        sc.tl.pca(train_ad, n_comps=n_comps, svd_solver="arpack")
 
-    with log_step("Write scautoqc_integrated.h5ad"):
-        out_ad.write(
-            "scautoqc_integrated.h5ad",
-            compression="gzip",
-        )
-    log("integration.py finished")
+    with log_step("Compute neighbors from X_pca"):
+        sc.pp.neighbors(train_ad, use_rep="X_pca")
 
 
 if __name__ == "__main__":

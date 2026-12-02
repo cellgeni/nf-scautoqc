@@ -42,11 +42,32 @@ for obj in objects:
     if sample_id in samples:
         ads[sample_id] = ad
 
+# Join samples on gene IDs when every object has them, so genes match by ID
+# rather than by made-unique symbols (which can drift when samples carry
+# different feature sets, e.g. Flex probe genes vs whole-transcriptome GEX).
+join_on_ids = all(
+    "gene_ids" in ad.var and "gene_name" in ad.var and ad.var["gene_ids"].is_unique
+    for ad in ads.values()
+)
+if join_on_ids:
+    for ad in ads.values():
+        ad.var_names = ad.var["gene_ids"].astype(str).to_numpy()
+print(f"Joining samples on {'gene IDs' if join_on_ids else 'gene symbols'}")
+
 pooled_ad = sc.AnnData.concatenate(
     *[ads[sample] for sample in samples],
     batch_key="sampleID",
     batch_categories=samples
 )
+
+if join_on_ids:
+    name_cols = [c for c in pooled_ad.var.columns if c == "gene_name" or c.startswith("gene_name-")]
+    gene_names = pooled_ad.var[name_cols].astype(object).bfill(axis=1).iloc[:, 0]
+    pooled_ad.var["gene_name"] = gene_names.fillna(pd.Series(pooled_ad.var_names, index=pooled_ad.var_names)).astype(str)
+    pooled_ad.var = pooled_ad.var.drop(columns=[c for c in name_cols if c != "gene_name"])
+    pooled_ad.var_names = pooled_ad.var["gene_name"].to_numpy()
+    pooled_ad.var_names_make_unique()
+print(f"Pooled object: {pooled_ad.n_obs} cells x {pooled_ad.n_vars} genes")
 
 wide_series_by_sample = {}
 

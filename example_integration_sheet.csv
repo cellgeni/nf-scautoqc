@@ -1,0 +1,5 @@
+name,batch_key,subset_key,subset_values
+all,sampleID,,
+immune,donor,compartment,Immune
+epithelial_stromal,sampleID,compartment,Epithelial;Stromal
+lung_only,,tissue,lung

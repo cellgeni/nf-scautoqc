@@ -20,7 +20,7 @@ process gather_matrices {
 
   script:
   """
-  python ${projectDir}/bin/gather_matrices.py --cr_gene ${cr_gene} --cr_velo ${cr_velo} --cb_h5 ${cb_h5} --cell_or_nuclei ${cell_or_nuclei} --gather_mode ${params.gather_mode}
+  python ${projectDir}/bin/gather_matrices.py --cr_gene ${cr_gene} --cr_velo ${cr_velo} --cb_h5 ${cb_h5} --cell_or_nuclei ${cell_or_nuclei} --gather_mode ${params.gather_mode} --keep_genes ${params.keep_genes}
   """
 }
 
@@ -178,11 +178,30 @@ process finalize_qc_basic {
   """
 }
 
+// Shared command for integrate (scVI, GPU) and embed (PCA/UMAP only, CPU)
+def integrationCommand(name, batch_key, subset_key, subset_values, hvg_batch_key, obj) {
+  def args = [
+    "--obj ${obj}",
+    batch_key ? "--batch '${batch_key}'" : "",
+    name ? "--name '${name}'" : "",
+    subset_key ? "--subset_key '${subset_key}' --subset_values '${subset_values}'" : "",
+    "--n_top_genes ${params.n_top_genes}",
+    "--hvg_strategy ${params.hvg_strategy}",
+    hvg_batch_key ? "--hvg_batch_key '${hvg_batch_key}'" : "",
+    "--hvg_span ${params.hvg_span}",
+    "--from_scautoqc ${params.from_scautoqc}",
+  ].findAll { it }
+  return "python ${projectDir}/bin/integration.py ${args.join(' ')}"
+}
+
+// Named rows publish to 6_integration/<name>/; the unnamed default keeps the old layout
 process integrate {
 
-  publishDir "${launchDir}/scautoqc-results-${params.project_tag}", pattern: '*.h5ad', mode: 'copy'
-  publishDir "${launchDir}/scautoqc-results-${params.project_tag}/5_6_qc_plots_overall", pattern: '*.png', mode: 'copy'
-  publishDir "${launchDir}/scautoqc-results-${params.project_tag}/6_models", pattern: '*.pkl', mode: 'copy'
+  tag "${name ?: 'default'}"
+
+  publishDir "${launchDir}/scautoqc-results-${params.project_tag}${name ? '/6_integration/' + name : ''}", pattern: '*.h5ad', mode: 'copy'
+  publishDir "${launchDir}/scautoqc-results-${params.project_tag}/${name ? '6_integration/' + name : '5_6_qc_plots_overall'}", pattern: '*.png', mode: 'copy'
+  publishDir "${launchDir}/scautoqc-results-${params.project_tag}/${name ? '6_integration/' + name : '6_models'}", pattern: '*.pkl', mode: 'copy'
 
   memory {
       def inputSizeGB = Math.ceil(qc2_out.size() / (1024 * 1024 * 1024)) as int
@@ -191,18 +210,120 @@ process integrate {
   }
 
   input:
-  path(qc2_out)
+  tuple val(name), val(batch_key), val(subset_key), val(subset_values), val(hvg_batch_key), path(qc2_out)
 
   output:
-  path("scautoqc_integrated.h5ad")
+  path("scautoqc_integrated*.h5ad")
   path("*.png")
   path("*.pkl")
 
   script:
-  def hvgBatchArg = params.hvg_batch_key ? "--hvg_batch_key ${params.hvg_batch_key}" : ""
   """
-  python ${projectDir}/bin/integration.py --obj ${qc2_out} --batch ${params.batch_key} --n_top_genes ${params.n_top_genes} --hvg_strategy ${params.hvg_strategy} ${hvgBatchArg} --hvg_span ${params.hvg_span} --from_scautoqc ${params.from_scautoqc}
+  ${integrationCommand(name, batch_key, subset_key, subset_values, hvg_batch_key, qc2_out)}
   """
+}
+
+process embed {
+
+  tag "${name ?: 'default'}"
+
+  publishDir "${launchDir}/scautoqc-results-${params.project_tag}${name ? '/6_integration/' + name : ''}", pattern: '*.h5ad', mode: 'copy'
+
+  memory {
+      def inputSizeGB = Math.ceil(qc2_out.size() / (1024 * 1024 * 1024)) as int
+      def requestedGB = Math.max(8, (Math.ceil((inputSizeGB * 18) / 8) as int) * 8)
+      return (requestedGB.GB * task.attempt) as nextflow.util.MemoryUnit
+  }
+
+  input:
+  tuple val(name), val(batch_key), val(subset_key), val(subset_values), val(hvg_batch_key), path(qc2_out)
+
+  output:
+  path("scautoqc_integrated*.h5ad")
+
+  script:
+  """
+  ${integrationCommand(name, '', subset_key, subset_values, hvg_batch_key, qc2_out)}
+  """
+}
+
+// Rows to integrate: [name, batch_key, subset_key, subset_values, hvg_batch_key, obj].
+// Without --integration_sheet there is one unnamed row built from the global params.
+def integrationRows() {
+  if (!params.integration_sheet) {
+    def batch = (params.batch_key ?: '').toString().trim()
+    if (!batch) {
+      throw new IllegalArgumentException("Set --batch_key (or --batch_key none for PCA/UMAP without integration), or use --integration_sheet.")
+    }
+    return [['', batch.equalsIgnoreCase('none') ? '' : batch, '', '', (params.hvg_batch_key ?: '').toString(), '']]
+  }
+
+  def sheet = file(params.integration_sheet)
+  if (!sheet.exists()) {
+    throw new IllegalArgumentException("Integration sheet not found: ${params.integration_sheet}")
+  }
+  def rows = sheet.splitCsv(header: true).collect { row ->
+    def clean = { key -> (row[key] ?: '').toString().trim() }
+    def name = clean('name')
+    if (!(name ==~ /^[A-Za-z0-9._-]+$/)) {
+      throw new IllegalArgumentException("Integration sheet: name '${name}' must be non-empty and use only letters, digits, '.', '_' or '-'.")
+    }
+    def batch = clean('batch_key')
+    if (batch.equalsIgnoreCase('none')) {
+      batch = ''
+    }
+    def subsetKey = clean('subset_key')
+    def subsetValues = clean('subset_values')
+    if (!subsetKey != !subsetValues) {
+      throw new IllegalArgumentException("Integration sheet row '${name}': give both subset_key and subset_values, or neither.")
+    }
+    def hvgBatch = clean('hvg_batch_key') ?: (params.hvg_batch_key ?: '').toString()
+    [name, batch, subsetKey, subsetValues, hvgBatch, clean('obj')]
+  }
+  def names = rows.collect { it[0] }
+  def duplicated = names.findAll { n -> names.count(n) > 1 }.unique()
+  if (duplicated) {
+    throw new IllegalArgumentException("Integration sheet: duplicated names ${duplicated}")
+  }
+  if (!rows) {
+    throw new IllegalArgumentException("Integration sheet ${params.integration_sheet} has no rows.")
+  }
+  return rows
+}
+
+// Pair every sheet row with the pooled object made earlier in the run
+def rowsForObject(objChannel) {
+  def rows = integrationRows()
+  if (rows.any { it[5] }) {
+    log.warn "The integration sheet 'obj' column is only used by -entry only_integrate; ignoring it."
+  }
+  return Channel.fromList(rows).combine(objChannel).map { r -> r[0..4] + [r[6]] }
+}
+
+// Rows with a batch key go to scVI on GPU; rows without one get PCA/UMAP on CPU
+workflow run_integrations {
+  take:
+  jobs
+
+  main:
+  def split = jobs.branch {
+    scvi: it[1]
+    pca: true
+  }
+  integrate(split.scvi)
+  embed(split.pca)
+}
+
+// Cell Ranger multi writes per-sample matrices as sample_filtered_feature_bc_matrix(.h5)
+def cellrangerFilteredMatrix(dir) {
+    def candidates = [
+        'filtered_feature_bc_matrix.h5',
+        'sample_filtered_feature_bc_matrix.h5',
+        'filtered_feature_bc_matrix',
+        'sample_filtered_feature_bc_matrix'
+    ]
+    def found = candidates.find { file("${dir}/${it}").exists() }
+    return "${dir}/${found ?: candidates[0]}"
 }
 
 // Function to detect CSV format and create standardized channels
@@ -219,7 +340,7 @@ def createInputChannels(samplefile) {
             .multiMap { row ->
                 samp: row.sampleID
                 cr_gene: firstLine.contains('path_to_cellranger') ? 
-                    "${row.path_to_cellranger}/filtered_feature_bc_matrix.h5" : 
+                    cellrangerFilteredMatrix(row.path_to_cellranger) : 
                     "${row.path_to_starsolo}/output/${params.ss_out}/filtered/"
                 cr_velo: row.path_to_starsolo ? 
                     "${row.path_to_starsolo}/output/Velocyto/raw/" : []
@@ -243,7 +364,7 @@ def createInputChannels(samplefile) {
             .multiMap { it, resolvedPath ->
                 samp: it
                 cr_gene: "${params.ss_prefix}" == "" ? 
-                    "${resolvedPath}/filtered_feature_bc_matrix.h5" : 
+                    cellrangerFilteredMatrix(resolvedPath) : 
                     "${resolvedPath}/output/${params.ss_out}/filtered/"
                 cr_velo: "${params.ss_prefix}" == "" ? [] : 
                     "${resolvedPath}/output/Velocyto/raw/"
@@ -269,7 +390,7 @@ workflow all {
 
   pool_all(samp_collected, run_qc.out.samp_obj.collect() { it[1] }, run_qc.out.samp_obj.collect() { it[2] }, numSamples)
   finalize_qc(pool_all.out.obj, find_doublets.out.collect(){ it[1] }, pool_all.out.numSamples)
-  integrate(finalize_qc.out.obj)
+  run_integrations(rowsForObject(finalize_qc.out.obj))
 }
 
 workflow only_qc {
@@ -294,7 +415,7 @@ workflow after_qc {
 
   pool_all(samp_collected, objects, ranges, numSamples)
   finalize_qc(pool_all.out.obj, scrublets, pool_all.out.numSamples)
-  integrate(finalize_qc.out.obj)
+  run_integrations(rowsForObject(finalize_qc.out.obj))
 }
 
 workflow until_integrate {
@@ -312,16 +433,29 @@ workflow until_integrate {
 }
 
 workflow only_integrate {
-  if (params.path_for_scvi.endsWith('.csv')) {
-    println "Detected the CSV file with multiple objects to integrate"
-    obj_scvi = Channel.fromPath("${params.path_for_scvi}")
-      .splitCsv(header: false)
-      .flatten()
-      .map { row -> file(row) }
+  def jobs
+  if (params.integration_sheet) {
+    jobs = Channel.fromList(integrationRows()).map { r ->
+      def obj = r[5] ?: params.path_for_scvi
+      if (!obj) {
+        throw new IllegalArgumentException("Integration sheet row '${r[0]}': set an obj column or --path_for_scvi.")
+      }
+      r[0..4] + [file(obj, checkIfExists: true)]
+    }
   } else {
-    obj_scvi = Channel.fromPath("${params.path_for_scvi}")
+    def row = integrationRows()[0]
+    if (params.path_for_scvi.endsWith('.csv')) {
+      println "Detected the CSV file with multiple objects to integrate"
+      // Name each object after its file so outputs do not overwrite each other
+      jobs = Channel.fromPath("${params.path_for_scvi}")
+        .splitCsv(header: false)
+        .flatten()
+        .map { path -> def f = file(path, checkIfExists: true); [f.baseName] + row[1..4] + [f] }
+    } else {
+      jobs = Channel.fromPath("${params.path_for_scvi}", checkIfExists: true).map { f -> row[0..4] + [f] }
+    }
   }
-  integrate(obj_scvi)
+  run_integrations(jobs)
 }
 
 workflow subset {

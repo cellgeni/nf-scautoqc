@@ -69,9 +69,14 @@ The pipeline requires the following primary inputs, typically configured via com
     - required: `sampleID`
     - one of: `path_to_starsolo` or `path_to_cellranger`
     - optional: `path_to_cellbender`, `cell_or_nuclei`
+  * `path_to_cellranger` can point to a Cell Ranger `count` output folder or to a Cell Ranger `multi` per-sample folder (`outs/per_sample_outs/<sample>`, with `sample_filtered_feature_bc_matrix.h5`).
   * `cell_or_nuclei` is a user‑provided annotation (values: `cell` or `nuclei`) used to select default QC thresholds; it is not inferred. If omitted, all samples are treated as `cell`.
   * STARsolo output type to be used: `Gene` or `GeneFull` (`--ss_out`, default: `GeneFull`).
 
+*   Genes to keep (`--keep_genes`): `all`, `filtered`, or a path to a gene list (default: `all`).
+    *   `all` keeps every feature in the main matrix (CellBender output when provided).
+    *   `filtered` keeps only the features in each sample's Cell Ranger/STARsolo filtered matrix. Use this for 10x Flex: the raw matrix (and so CellBender output) lists the whole transcriptome, while the filtered matrix lists only the probe-set genes. For whole-transcriptome data, the filtered and raw matrices have the same features, so this changes nothing.
+    *   A file with one gene ID or symbol per line keeps only those genes.
 *   Gather mode (`--gather_mode`): `auto`, `starsolo`, or `cellbender` (default: `cellbender`). In `auto` mode, samples annotated as `cell` use `cellbender`; samples annotated as `nuclei` use `starsolo`.
 *   QC mode (`--qc_mode`): `original`, `multires`, or `combined` (default: `original`).
 *   Consensus floor (`--consensus_floor`): minimum consensus fraction for multires/combined consensus rescue (default: `0.90`).
@@ -79,6 +84,8 @@ The pipeline requires the following primary inputs, typically configured via com
 *   Integration HVG strategy (`--hvg_strategy`): `cell_nuclei_union` or `global` (default: `cell_nuclei_union`).
 *   Optional batch-aware HVG selection (`--hvg_batch_key`): obs column passed to `scanpy.pp.highly_variable_genes(batch_key=...)`.
 *   HVG span (`--hvg_span`): span passed to Scanpy Seurat v3 HVG selection (default: `auto`, using `1.0` with `--hvg_batch_key` and `0.3` otherwise).
+*   scVI batch key (`--batch_key`): obs column used as the scVI batch key. `none` skips scVI and computes PCA, neighbours and UMAP instead.
+*   (optional) Integration sheet (`--integration_sheet`): CSV describing several integrated objects to make from the same pooled object (see [Integration sheet](#integration-sheet)).
 *   (optional) Cell‑level metadata CSV to add after pooling (`--metadata`).
 *   (optional) CSV with custom QC thresholds for the GMM (`--metrics_csv`).
 *   CSV for manual QC cutoffs when running in `subset` mode (`--limits_csv`) (see `example_cutoffs.csv`).
@@ -98,6 +105,30 @@ The pipeline generates several outputs, organized into a results directory (e.g.
  *   ***[output 9]:*** A CSV file summarizing sample-level QC pass rates based on different mitochondrial thresholds (`sample_passqc_df.csv`). Not generated in `subset` mode.
 *   ***[output 10]:*** The final, integrated H5AD object after running scVI (`scautoqc_integrated.h5ad`). Generated only if integration steps are run.
 *   ***[output 11]:*** ELBO plot from the scVI model training (`5_qc_plots_overall/`). Generated only if integration steps are run.
+*   ***[output 12]:*** With `--integration_sheet`, one folder per sheet row (`6_integration/<name>/`) holding `scautoqc_integrated_<name>.h5ad` and, for scVI rows, its ELBO plot, model and embedding.
+
+### Integration sheet
+
+Use `--integration_sheet` to make several integrated objects from one pooled object, for example different subsets of cells, each with its own batch key. Each row is one object:
+
+| column | required | meaning |
+|---|---|---|
+| `name` | yes | unique name for the output folder and files (letters, digits, `.`, `_`, `-`) |
+| `batch_key` | no | obs column for scVI; leave empty (or `none`) to skip integration and compute PCA/UMAP only |
+| `subset_key` | no | obs column to subset cells on |
+| `subset_values` | no | values of `subset_key` to keep, separated by `;` |
+| `hvg_batch_key` | no | per-row `--hvg_batch_key`; falls back to the global parameter |
+| `obj` | no | object to use in `only_integrate` mode; falls back to `--path_for_scvi` |
+
+```
+name,batch_key,subset_key,subset_values
+all,sampleID,,
+immune,donor,compartment,Immune
+epithelial_stromal,sampleID,compartment,Epithelial;Stromal
+lung_only,,tissue,lung
+```
+
+Rows with a batch key run scVI in the `integrate` step on GPU. Rows without one run in the `embed` step on CPU. Every row removes doublets and cell-cycle genes and selects HVGs on its own cells. Other integration parameters (`--n_top_genes`, `--hvg_strategy`, `--hvg_span`) apply to all rows. The sheet works with the `all`, `after_qc` and `only_integrate` modes. Without a sheet, the pipeline makes one object as before.
 
 ### Run Modes
 

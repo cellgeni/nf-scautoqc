@@ -1,5 +1,18 @@
 # Changelog
 
+### Unreleased
+
+#### ➤ Integration sheet
+- Added `--integration_sheet`: a CSV with one row per integrated object (`name`, `batch_key`, `subset_key`, `subset_values`, optional `hvg_batch_key` and `obj`). Each row selects its own cells and HVGs from the pooled object and publishes to `6_integration/<name>/`.
+- Rows without a batch key (and `--batch_key none`) skip scVI and compute PCA, neighbours and UMAP in a new CPU `embed` step.
+- Integrated objects record their settings in `uns["integration_params"]`, and unused categories are dropped from obs after subsetting.
+- `only_integrate` with a CSV list of objects now names each output after its input file instead of overwriting one output.
+
+#### ➤ Genes and Cell Ranger multi inputs
+- Added `--keep_genes all|filtered|<gene list>` (default `all`). `filtered` keeps only the features in the Cell Ranger/STARsolo filtered matrix, e.g. the probe-set genes for 10x Flex.
+- Cell Ranger multi per-sample outputs (`sample_filtered_feature_bc_matrix.h5`, `sample_raw_feature_bc_matrix.h5`) are now found for both input formats.
+- Pooling joins samples on gene IDs when all objects have them, instead of on made-unique gene symbols.
+
 ### 26-177
 
 This release refactors several core scripts and workflow configuration paths to make the pipeline more portable, more explicit about cell/nuclei handling, and easier to run outside Sanger-specific defaults. It updates matrix gathering, pooling, integration, CellTypist model packaging, and `after_qc` wiring while adding clearer runtime profiles and documentation.
