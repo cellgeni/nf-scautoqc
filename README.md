@@ -4,6 +4,8 @@ nf-scautoqc is the Nextflow implementation of [scAutoQC pipeline](https://teichl
 
 ## How to run:
 
+This release needs Nextflow 24.04 to 25.10 (`>=24.04.0, <26.04.0`). Nextflow 26.04 and later switch to the strict syntax parser, which this release does not support yet. On Sanger FARM the default module (`module load cellgen/nextflow/25.04.4`) works.
+
 Choose the runtime profile that matches your system:
 
 * `-profile singularity` or `-profile apptainer` for most HPC systems.
@@ -62,14 +64,14 @@ The pipeline requires the following primary inputs, typically configured via com
   *   A file listing the samples to be processed (`--SAMPLEFILE`).
   *   Paths to primary gene expression data:
       *   STARsolo output directories (`--ss_prefix`), with output type selected by `--ss_out` (`Gene` or `GeneFull`; default: `GeneFull`).
-      *   Or Cell Ranger output directories (`--cr_prefix`) — primarily for `subset` mode or when STARsolo data is unavailable.
+      *   Or Cell Ranger output directories (`--cr_prefix`) — primarily for `subset` mode or when STARsolo data is unavailable. Each sample is looked up as `<cr_prefix>/<sample>` (a `count` or `multi` run folder), or, for a sample inside a pooled `multi` run such as 10x Flex, as `<cr_prefix>/<run>/outs/per_sample_outs/<sample>`.
   *   Path to CellBender HDF5 outputs (`--cb_prefix`). If provided, used for the main expression matrix and cell/gene metadata; otherwise STARsolo/Cell Ranger outputs are used.
 * INPUT 2: New CSV format (sample IDs + absolute paths)
   * Provide a CSV via `--SAMPLEFILE` with these columns:
     - required: `sampleID`
     - one of: `path_to_starsolo` or `path_to_cellranger`
     - optional: `path_to_cellbender`, `cell_or_nuclei`
-  * `path_to_cellranger` can point to a Cell Ranger `count` output folder or to a Cell Ranger `multi` per-sample folder (`outs/per_sample_outs/<sample>`, with `sample_filtered_feature_bc_matrix.h5`).
+  * `path_to_cellranger` can point to a Cell Ranger `count` output folder, a Cell Ranger `multi` run folder, either one's `outs/`, or a `multi` per-sample folder (`outs/per_sample_outs/<sample>`, with `sample_filtered_feature_bc_matrix.h5`). For a `multi` run, the sample's own per-sample matrix is used, never the run-level one.
   * `cell_or_nuclei` is a user‑provided annotation (values: `cell` or `nuclei`) used to select default QC thresholds; it is not inferred. If omitted, all samples are treated as `cell`.
   * STARsolo output type to be used: `Gene` or `GeneFull` (`--ss_out`, default: `GeneFull`).
 

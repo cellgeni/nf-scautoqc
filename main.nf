@@ -314,16 +314,36 @@ workflow run_integrations {
   embed(split.pca)
 }
 
-// Cell Ranger multi writes per-sample matrices as sample_filtered_feature_bc_matrix(.h5)
-def cellrangerFilteredMatrix(dir) {
-    def candidates = [
+// Find a sample's filtered Cell Ranger matrix. `dir` can be a `count` output folder,
+// a `multi` run folder, either one's `outs/`, or a `multi` per-sample folder.
+// `multi` writes per-sample matrices to outs/per_sample_outs/<sample>/ as
+// sample_filtered_feature_bc_matrix(.h5). A pooled run (e.g. 10x Flex) holds several
+// samples, so its run-level matrix is never used when per-sample outputs exist.
+def cellrangerFilteredMatrix(dir, sample) {
+    def names = [
         'filtered_feature_bc_matrix.h5',
         'sample_filtered_feature_bc_matrix.h5',
         'filtered_feature_bc_matrix',
         'sample_filtered_feature_bc_matrix'
     ]
-    def found = candidates.find { file("${dir}/${it}").exists() }
-    return "${dir}/${found ?: candidates[0]}"
+    def perSampleRoots = ["${dir}/outs/per_sample_outs", "${dir}/per_sample_outs"].findAll { file(it).isDirectory() }
+    def dirs = perSampleRoots ? perSampleRoots.collect { "${it}/${sample}" } : [dir, "${dir}/outs"]
+    for (d in dirs) {
+        def name = names.find { file("${d}/${it}").exists() }
+        if (name) return "${d}/${name}"
+    }
+    throw new IllegalArgumentException("No filtered Cell Ranger matrix for sample '${sample}' in ${dirs.join(', ')}")
+}
+
+// Find a sample's Cell Ranger folder under --cr_prefix: <prefix>/<sample>, or, for a
+// sample inside a pooled `multi` run, <prefix>/<run>/outs/per_sample_outs/<sample>.
+def cellrangerSampleDir(prefix, sample) {
+    def direct = file("${prefix}/${sample}")
+    if (direct.exists()) return direct.toRealPath().toString()
+    def hits = files("${prefix}/*/outs/per_sample_outs/${sample}", type: 'dir')
+    if (hits.size() == 1) return hits[0].toRealPath().toString()
+    def found = hits ? "found ${hits.size()} matches: ${hits.join(', ')}" : 'found none'
+    throw new IllegalArgumentException("Cell Ranger output for sample '${sample}': expected ${prefix}/${sample} or one ${prefix}/*/outs/per_sample_outs/${sample}, ${found}")
 }
 
 // Function to detect CSV format and create standardized channels
@@ -340,7 +360,7 @@ def createInputChannels(samplefile) {
             .multiMap { row ->
                 samp: row.sampleID
                 cr_gene: firstLine.contains('path_to_cellranger') ? 
-                    cellrangerFilteredMatrix(row.path_to_cellranger) : 
+                    cellrangerFilteredMatrix(row.path_to_cellranger, row.sampleID) :
                     "${row.path_to_starsolo}/output/${params.ss_out}/filtered/"
                 cr_velo: row.path_to_starsolo ? 
                     "${row.path_to_starsolo}/output/Velocyto/raw/" : []
@@ -357,14 +377,15 @@ def createInputChannels(samplefile) {
             .splitCsv(header: false)
             .flatten()
             .map { it ->
-                def prefix = params.ss_prefix ? params.ss_prefix : params.cr_prefix
-                def resolvedPath = "readlink -f ${prefix}/${it}".execute().text.trim()
+                def resolvedPath = params.ss_prefix ?
+                    "readlink -f ${params.ss_prefix}/${it}".execute().text.trim() :
+                    cellrangerSampleDir(params.cr_prefix, it)
                 [it, resolvedPath]
             }
             .multiMap { it, resolvedPath ->
                 samp: it
                 cr_gene: "${params.ss_prefix}" == "" ? 
-                    cellrangerFilteredMatrix(resolvedPath) : 
+                    cellrangerFilteredMatrix(resolvedPath, it) :
                     "${resolvedPath}/output/${params.ss_out}/filtered/"
                 cr_velo: "${params.ss_prefix}" == "" ? [] : 
                     "${resolvedPath}/output/Velocyto/raw/"

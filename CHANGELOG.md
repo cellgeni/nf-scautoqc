@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+⚠️ Note: this release requires Nextflow `>=24.04.0, <26.04.0`. Nextflow 26.04 and later default to the strict syntax parser, which rejects `-entry` and the config functions used here; support for it is planned for a later release.
+
 #### ➤ Integration sheet
 - Added `--integration_sheet`: a CSV with one row per integrated object (`name`, `batch_key`, `subset_key`, `subset_values`, optional `hvg_batch_key` and `obj`). Each row selects its own cells and HVGs from the pooled object and publishes to `6_integration/<name>/`.
 - Rows without a batch key (and `--batch_key none`) skip scVI and compute PCA, neighbours and UMAP in a new CPU `embed` step.
@@ -10,7 +12,7 @@
 
 #### ➤ Genes and Cell Ranger multi inputs
 - Added `--keep_genes all|filtered|<gene list>` (default `all`). `filtered` keeps only the features in the Cell Ranger/STARsolo filtered matrix, e.g. the probe-set genes for 10x Flex.
-- Cell Ranger multi per-sample outputs (`sample_filtered_feature_bc_matrix.h5`, `sample_raw_feature_bc_matrix.h5`) are now found for both input formats.
+- Cell Ranger multi per-sample outputs (`sample_filtered_feature_bc_matrix.h5`, `sample_raw_feature_bc_matrix.h5`) are now found for both input formats and in `subset` mode. A run folder or its `outs/` resolves to the sample's own `outs/per_sample_outs/<sample>/`, and with `--cr_prefix` a sample inside a pooled multi run (e.g. 10x Flex) is found as `<cr_prefix>/<run>/outs/per_sample_outs/<sample>`. A missing or ambiguous sample now stops the run with a clear error.
 - Pooling joins samples on gene IDs when all objects have them, instead of on made-unique gene symbols.
 
 ### 26-177

@@ -56,24 +56,49 @@ def subset_anndata(adata, cutoffs):
     return adata.copy()
 
 
+FILTERED_NAMES = (
+    "filtered_feature_bc_matrix.h5",
+    "sample_filtered_feature_bc_matrix.h5",
+    "filtered_feature_bc_matrix",
+    "sample_filtered_feature_bc_matrix",
+)
+
+
+def find_sample_dir(prefix, sid):
+    """<prefix>/<sid>, or <prefix>/<run>/outs/per_sample_outs/<sid> for a pooled multi run."""
+    direct = prefix / sid
+    if direct.exists():
+        return direct
+    hits = sorted(prefix.glob(f"*/outs/per_sample_outs/{sid}"))
+    if len(hits) == 1:
+        return hits[0]
+    raise FileNotFoundError(
+        f"Cell Ranger output for sample '{sid}': expected {direct} or one "
+        f"{prefix}/*/outs/per_sample_outs/{sid}, found {len(hits)}"
+    )
+
+
+def find_filtered_matrix(root_dir, sid):
+    """Filtered matrix of a count folder, a multi run folder, its outs/, or a multi per-sample folder.
+
+    When per-sample outputs exist, only the sample's own folder is used, never the run-level matrix.
+    """
+    per_sample_roots = [d for d in (root_dir / "outs" / "per_sample_outs", root_dir / "per_sample_outs") if d.is_dir()]
+    dirs = [d / sid for d in per_sample_roots] if per_sample_roots else [root_dir, root_dir / "outs"]
+    for d in dirs:
+        for name in FILTERED_NAMES:
+            if (d / name).exists():
+                return str(d / name)
+    raise FileNotFoundError(f"No filtered Cell Ranger matrix for sample '{sid}' in {', '.join(map(str, dirs))}")
+
+
 def main(args):
 
     sid = args.sample_id
-    root_dir = Path(args.cr_prefix) / sid
+    root_dir = find_sample_dir(Path(args.cr_prefix), sid)
+    full_path = find_filtered_matrix(root_dir, sid)
+    logging.info(f"Reading {full_path}")
 
-    full_path = None
-    for dirpath, dirnames, filenames in os.walk(root_dir):
-        for dirname in dirnames:
-            if dirname.startswith("filtered_feature_bc_matrix"):
-                full_path = os.path.join(dirpath, dirname)
-                break
-        for filename in filenames:
-            if filename.startswith("filtered_feature_bc_matrix"):
-                full_path = os.path.join(dirpath, filename)
-                break
-        if full_path:
-            break
-    
     if full_path.endswith(".h5"):
         ad = sc.read_10x_h5(full_path)
     else:
