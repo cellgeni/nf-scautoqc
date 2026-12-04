@@ -348,10 +348,18 @@ def cellrangerSampleDir(prefix, sample) {
 
 // Function to detect CSV format and create standardized channels
 def createInputChannels(samplefile) {
-    println "Using ${params.ss_out} output"
     // Read first line to detect format
     def firstLine = file(samplefile).readLines()[0]
-    def hasHeaders = firstLine.contains('sampleID')     
+    def hasHeaders = firstLine.contains('sampleID')
+    // Report the inputs actually used; ss_out only applies to STARsolo
+    def useStarsolo = hasHeaders ? firstLine.contains('path_to_starsolo') : params.ss_prefix as boolean
+    def useCellranger = hasHeaders ? firstLine.contains('path_to_cellranger') : !params.ss_prefix
+    def useCellbender = hasHeaders ? firstLine.contains('path_to_cellbender') : params.cb_prefix as boolean
+    def sources = []
+    if (useCellranger) sources << 'Cell Ranger'
+    if (useStarsolo) sources << "STARsolo (${params.ss_out})"
+    if (useCellbender) sources << "CellBender (${params.cellbender_input})"
+    println "Using ${sources.join(' + ')} output"
     if (hasHeaders) {
         // New format: CSV with full column headers
         println "Detected the CSV format with headers"

@@ -280,6 +280,20 @@ def gather_matrices(
 ):
     requested_gather_mode = gather_mode
     gather_mode = resolve_gather_mode(gather_mode, cell_or_nuclei)
+
+    # starsolo mode with CellBender: cells are the ones called in the filtered matrix, but
+    # the raw layer comes from the raw matrix, whose features match CellBender's (it is run
+    # on the raw matrix). Cell Ranger Flex filtered matrices hold only the probe-set genes.
+    called_barcodes = None
+    if gather_mode == "starsolo" and has_input(cb_filtered_h5):
+        filtered_mode, filtered_path = resolve_gene_input(
+            cr_gene_filtered_mtx, gather_mode=gather_mode, gene_matrix_level="filtered"
+        )
+        called_barcodes = read_gene_matrix(filtered_path, input_mode=filtered_mode).obs_names
+        logging.info("cell calls taken from %s (%d cells)", filtered_path, len(called_barcodes))
+        if gene_matrix_level == "auto":
+            gene_matrix_level = "raw"
+
     input_mode, resolved_gene_path = resolve_gene_input(
         cr_gene_filtered_mtx, gather_mode=gather_mode, gene_matrix_level=gene_matrix_level
     )
@@ -306,7 +320,11 @@ def gather_matrices(
 
     if cb_gene_ad is not None:
         if gather_mode == "starsolo":
-            main_ad = cb_gene_ad[cb_gene_ad.obs_names.intersection(cr_gene_ad.obs_names)].copy()
+            main_ad = cb_gene_ad[cb_gene_ad.obs_names.intersection(called_barcodes)].copy()
+            logging.info(
+                "kept %d of %d CellBender cells that are also called in the filtered matrix",
+                main_ad.n_obs, cb_gene_ad.n_obs,
+            )
         elif gather_mode == "cellbender":
             main_ad = cb_gene_ad
         else:

@@ -594,6 +594,13 @@ def main(args):
 
     ad = sc.read(Path(args.gath_obj))
 
+    # Cells with no counts (e.g. everything removed by CellBender, or no counts left
+    # after --keep_genes) give 0/0 = NaN percentages, which breaks QC clustering.
+    n_counts = np.asarray(ad.X.sum(axis=1)).ravel()
+    if (n_counts == 0).any():
+        logging.warning(f"Removing {int((n_counts == 0).sum())} of {ad.n_obs} cells with zero counts")
+        ad = ad[n_counts > 0].copy()
+
     qc_mode = args.qc_mode
 
     logging.info("Running QC")
