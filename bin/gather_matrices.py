@@ -75,7 +75,7 @@ def resolve_gene_input(cr_gene_input, gather_mode, gene_matrix_level):
     gene_matrix_level:
       - filtered: prefer filtered matrix
       - raw: prefer raw matrix
-      - auto: filtered for starsolo mode, raw for cellbender mode
+      - auto: filtered for intersection mode, raw for cellbender mode
     """
     if gene_matrix_level not in ("filtered", "raw", "auto"):
         raise ValueError("gene_matrix_level must be one of: filtered, raw, auto")
@@ -114,16 +114,25 @@ def resolve_gene_input(cr_gene_input, gather_mode, gene_matrix_level):
 
 
 def resolve_gather_mode(gather_mode, cell_or_nuclei):
-    if gather_mode in ("starsolo", "cellbender"):
+    """Cell set policy when CellBender is present.
+
+    intersection: CellBender cells also called in the filtered (Cell Ranger/STARsolo) matrix.
+    cellbender: CellBender's own cell calls.
+    auto: cellbender for cell samples, intersection for nuclei samples.
+    """
+    if gather_mode == "starsolo":
+        logging.warning("gather_mode 'starsolo' is renamed to 'intersection'; using 'intersection'.")
+        return "intersection"
+    if gather_mode in ("intersection", "cellbender"):
         return gather_mode
     if gather_mode != "auto":
-        raise ValueError("gather_mode must be one of: auto, starsolo, cellbender")
+        raise ValueError("gather_mode must be one of: auto, intersection, cellbender")
 
     label = (cell_or_nuclei or "cell").strip().lower()
     if label == "cell":
         return "cellbender"
     if label == "nuclei":
-        return "starsolo"
+        return "intersection"
     raise ValueError("gather_mode=auto requires cell_or_nuclei to be either cell or nuclei")
 
 
@@ -281,11 +290,11 @@ def gather_matrices(
     requested_gather_mode = gather_mode
     gather_mode = resolve_gather_mode(gather_mode, cell_or_nuclei)
 
-    # starsolo mode with CellBender: cells are the ones called in the filtered matrix, but
+    # intersection mode with CellBender: cells are the ones called in the filtered matrix, but
     # the raw layer comes from the raw matrix, whose features match CellBender's (it is run
     # on the raw matrix). Cell Ranger Flex filtered matrices hold only the probe-set genes.
     called_barcodes = None
-    if gather_mode == "starsolo" and has_input(cb_filtered_h5):
+    if gather_mode == "intersection" and has_input(cb_filtered_h5):
         filtered_mode, filtered_path = resolve_gene_input(
             cr_gene_filtered_mtx, gather_mode=gather_mode, gene_matrix_level="filtered"
         )
@@ -319,7 +328,7 @@ def gather_matrices(
         logging.info("cellbender matrix loaded")
 
     if cb_gene_ad is not None:
-        if gather_mode == "starsolo":
+        if gather_mode == "intersection":
             main_ad = cb_gene_ad[cb_gene_ad.obs_names.intersection(called_barcodes)].copy()
             logging.info(
                 "kept %d of %d CellBender cells that are also called in the filtered matrix",
@@ -328,7 +337,7 @@ def gather_matrices(
         elif gather_mode == "cellbender":
             main_ad = cb_gene_ad
         else:
-            raise ValueError("gather_mode must be 'starsolo' or 'cellbender'")
+            raise ValueError("gather_mode must be 'intersection' or 'cellbender'")
     else:
         main_ad = cr_gene_ad
 
@@ -400,8 +409,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--gather_mode",
         default="cellbender",
-        choices=["auto", "starsolo", "cellbender"],
-        help="Cell set policy when CellBender is present. auto uses cellbender for cell and starsolo for nuclei.",
+        choices=["auto", "intersection", "cellbender", "starsolo"],
+        help="Cell set policy when CellBender is present: intersection (CellBender cells also in the filtered "
+        "matrix), cellbender (CellBender's own calls), or auto (cellbender for cell, intersection for nuclei). "
+        "'starsolo' is the old name for intersection.",
     )
     parser.add_argument(
         "--gene_matrix_level",

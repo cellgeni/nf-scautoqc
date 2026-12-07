@@ -79,7 +79,7 @@ The pipeline requires the following primary inputs, typically configured via com
     *   `all` keeps every feature in the main matrix (CellBender output when provided).
     *   `filtered` keeps only the features in each sample's Cell Ranger/STARsolo filtered matrix. Use this for 10x Flex: the raw matrix (and so CellBender output) lists the whole transcriptome, while the filtered matrix lists only the probe-set genes. For whole-transcriptome data, the filtered and raw matrices have the same features, so this changes nothing.
     *   A file with one gene ID or symbol per line keeps only those genes.
-*   Gather mode (`--gather_mode`): `auto`, `starsolo`, or `cellbender` (default: `cellbender`). In `auto` mode, samples annotated as `cell` use `cellbender`; samples annotated as `nuclei` use `starsolo`.
+*   Gather mode (`--gather_mode`): `auto`, `intersection`, or `cellbender` (default: `cellbender`). Decides which cells are kept when CellBender output is given: `cellbender` keeps CellBender's own cell calls; `intersection` keeps CellBender's corrected counts only for cells also called in the Cell Ranger/STARsolo filtered matrix. In `auto` mode, samples annotated as `cell` use `cellbender`; samples annotated as `nuclei` use `intersection`. `starsolo` is the old name for `intersection` and still works.
 *   QC mode (`--qc_mode`): `original`, `multires`, or `combined` (default: `original`).
 *   Consensus floor (`--consensus_floor`): minimum consensus fraction for multires/combined consensus rescue (default: `0.90`).
 *   CellTypist model (`--celltypist_model`): `gut` preset or a path to a custom model.
@@ -410,7 +410,7 @@ This step can use up to three inputs:
   * STARsolo “Velocyto” folder (to add spliced/unspliced/ambiguous layers when available)
   * CellBender output in H5 format (if provided, used for main expression matrix and metadata)
 
-`gather_matrices` combines these into one h5ad per sample with multiple layers: raw, spliced, unspliced, ambiguous. Main expression matrix and cell/gene metadata are taken from CellBender when present; otherwise STARsolo/Cell Ranger are used. The raw layer is taken from the STARsolo folder selected by `--ss_out`. Spliced, unspliced and ambiguous layers are added from the “Velocyto” folder when available, irrespective of using Gene or GeneFull. The cell barcode set can come from STARsolo+CellBender as intersection (`gather_mode=starsolo`) or only from CellBender (`gather_mode=cellbender`, default). `gather_mode=auto` uses `cellbender` for `cell` samples and `starsolo` for `nuclei` samples.
+`gather_matrices` combines these into one h5ad per sample with multiple layers: raw, spliced, unspliced, ambiguous. Main expression matrix and cell/gene metadata are taken from CellBender when present; otherwise STARsolo/Cell Ranger are used. The raw layer is taken from the STARsolo folder selected by `--ss_out`. Spliced, unspliced and ambiguous layers are added from the “Velocyto” folder when available, irrespective of using Gene or GeneFull. The cell barcode set can come from the intersection of CellBender's calls with the STARsolo/Cell Ranger filtered matrix (`gather_mode=intersection`) or only from CellBender (`gather_mode=cellbender`, default). `gather_mode=auto` uses `cellbender` for `cell` samples and `intersection` for `nuclei` samples.
 
 This step can also use Cell Ranger inputs if `--cr_prefix` is provided or the CSV header includes `path_to_cellranger` instead of `path_to_starsolo`; Cell Ranger runs will not include Velocyto layers.
 
