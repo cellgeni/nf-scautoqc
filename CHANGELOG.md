@@ -18,6 +18,9 @@
 - The start-up message names the inputs actually used (Cell Ranger, STARsolo with its `--ss_out` type, CellBender with its `--cellbender_input` file) instead of always printing the STARsolo output type.
 - Pooling joins samples on gene IDs when all objects have them, instead of on made-unique gene symbols.
 
+#### ➤ Fixes
+- On Sanger, the integration step passes the GPU to the Singularity container again (`--nv`). Since 26-177 it was dropped, so scVI ran on CPU even on GPU hosts.
+
 ### 26-177
 
 This release refactors several core scripts and workflow configuration paths to make the pipeline more portable, more explicit about cell/nuclei handling, and easier to run outside Sanger-specific defaults. It updates matrix gathering, pooling, integration, CellTypist model packaging, and `after_qc` wiring while adding clearer runtime profiles and documentation.
