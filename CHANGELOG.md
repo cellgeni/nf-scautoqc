@@ -6,7 +6,7 @@
 
 #### ➤ Integration sheet
 - Added `--integration_sheet`: a CSV with one row per integrated object (`name`, `batch_key`, `subset_key`, `subset_values`, optional `hvg_batch_key` and `obj`). Each row selects its own cells and HVGs from the pooled object and publishes to `6_integration/<name>/`.
-- Rows without a batch key (and `--batch_key none`) skip scVI and compute PCA, neighbours and UMAP in a new CPU `embed` step.
+- Rows without a batch key (and `--batch_key none`) skip scVI and compute PCA, neighbours and UMAP in a new CPU `EMBED` step.
 - Integrated objects record their settings in `uns["integration_params"]`, and unused categories are dropped from obs after subsetting.
 - `only_integrate` with a CSV list of objects now names each output after its input file instead of overwriting one output.
 
@@ -21,6 +21,9 @@
 
 #### ➤ Fixes
 - On Sanger, the integration step passes the GPU to the Singularity container again (`--nv`). Since 26-177 it was dropped, so scVI ran on CPU even on GPU hosts.
+
+#### ➤ Process names
+- Process names are now uppercase (`GATHER_MATRICES`, `RUN_QC`, `SUBSET_OBJECT`, `FIND_DOUBLETS`, `POOL_ALL`, `FINALIZE_QC`, `FINALIZE_QC_BASIC`, `INTEGRATE`, `EMBED`), following the nf-core convention. Custom configs that use `withName:` selectors with the old lowercase names need updating. Because the process name is part of the task hash, `-resume` from a run made before this change re-runs every step.
 
 ### 26-177
 

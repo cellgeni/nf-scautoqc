@@ -98,7 +98,7 @@ The pipeline generates several outputs, organized into a results directory (e.g.
 
 *   ***[output 1]:*** Individual H5AD objects per sample with raw, spliced, unspliced, and ambiguous layers (`1_gathered_objects/`).
 *   ***[output 2]:*** Individual H5AD objects per sample after QC, containing QC metrics and filtering flags (`2_qc_objects/`). In `subset` mode, this contains QC metrics but no automatic filtering flags.
-*   ***[output 3]:*** QC plots generated for each individual sample during the `run_qc` step (`2_qc_plots_individual/`). Not generated in `subset` mode.
+*   ***[output 3]:*** QC plots generated for each individual sample during the `RUN_QC` step (`2_qc_plots_individual/`). Not generated in `subset` mode.
 *   ***[output 4]:*** CSV files containing predicted doublet scores from Scrublet for each sample (`3_doublet_scores/`).
 *   ***[output 5]:*** QC thresholds calculated in QC step for all samples (`qc_thresholds.csv`). 
 *   ***[output 6]:*** The pooled H5AD object with the QC scores, the metadata (if provided) and doublet scores/flags (`scautoqc_pooled.h5ad`).
@@ -130,7 +130,7 @@ epithelial_stromal,sampleID,compartment,Epithelial;Stromal
 lung_only,,tissue,lung
 ```
 
-Rows with a batch key run scVI in the `integrate` step on GPU. Rows without one run in the `embed` step on CPU. Every row removes doublets and cell-cycle genes and selects HVGs on its own cells. Other integration parameters (`--n_top_genes`, `--hvg_strategy`, `--hvg_span`) apply to all rows. The sheet works with the `all`, `after_qc` and `only_integrate` modes. Without a sheet, the pipeline makes one object as before.
+Rows with a batch key run scVI in the `INTEGRATE` step on GPU. Rows without one run in the `EMBED` step on CPU. Every row removes doublets and cell-cycle genes and selects HVGs on its own cells. Other integration parameters (`--n_top_genes`, `--hvg_strategy`, `--hvg_span`) apply to all rows. The sheet works with the `all`, `after_qc` and `only_integrate` modes. Without a sheet, the pipeline makes one object as before.
 
 ### Run Modes
 
@@ -142,8 +142,8 @@ The default version of the pipeline runs all the steps shown the diagram above. 
 * `until_integrate`: runs the steps until integration (1-2-3-4-5)
 * `only_integrate`: runs the integration step only (6)
 * `subset`: runs the pipeline differently than the other modes (2a-3-4-5a)  
-  * `subset_object` step replaces the `run_qc` step. This mode doesn't run automatic QC; instead, it calculates QC metrics and subsets according to the cutoffs you provide in the `--limits_csv` parameter in the 2nd step (2a).
-  * `finalize_qc_basic` step replaces the `finalize_qc` step. The only difference in this step is that it doesn't remove any cells or samples (5a).
+  * `SUBSET_OBJECT` step replaces the `RUN_QC` step. This mode doesn't run automatic QC; instead, it calculates QC metrics and subsets according to the cutoffs you provide in the `--limits_csv` parameter in the 2nd step (2a).
+  * `FINALIZE_QC_BASIC` step replaces the `FINALIZE_QC` step. The only difference in this step is that it doesn't remove any cells or samples (5a).
 
 The parameters needed for all run modes are already specified in different RESUME scripts in `examples` folder, and also can be found below:
 
@@ -401,7 +401,7 @@ nextflow run cellgeni/nf-scautoqc -r main \
 
 </details>
 
-### 1. `gather_matrices`  
+### 1. `GATHER_MATRICES`  
 
 The inputs for the first step are determined according to STARsolo output which is specified via `--ss_out`. By default, the "GeneFull" folder is used; "Gene" can be selected to focus on reads not mapped to introns.
 
@@ -410,30 +410,30 @@ This step can use up to three inputs:
   * STARsolo “Velocyto” folder (to add spliced/unspliced/ambiguous layers when available)
   * CellBender output in H5 format (if provided, used for main expression matrix and metadata)
 
-`gather_matrices` combines these into one h5ad per sample with multiple layers: raw, spliced, unspliced, ambiguous. Main expression matrix and cell/gene metadata are taken from CellBender when present; otherwise STARsolo/Cell Ranger are used. The raw layer is taken from the STARsolo folder selected by `--ss_out`. Spliced, unspliced and ambiguous layers are added from the “Velocyto” folder when available, irrespective of using Gene or GeneFull. The cell barcode set can come from the intersection of CellBender's calls with the STARsolo/Cell Ranger filtered matrix (`gather_mode=intersection`) or only from CellBender (`gather_mode=cellbender`, default). `gather_mode=auto` uses `cellbender` for `cell` samples and `intersection` for `nuclei` samples.
+`GATHER_MATRICES` combines these into one h5ad per sample with multiple layers: raw, spliced, unspliced, ambiguous. Main expression matrix and cell/gene metadata are taken from CellBender when present; otherwise STARsolo/Cell Ranger are used. The raw layer is taken from the STARsolo folder selected by `--ss_out`. Spliced, unspliced and ambiguous layers are added from the “Velocyto” folder when available, irrespective of using Gene or GeneFull. The cell barcode set can come from the intersection of CellBender's calls with the STARsolo/Cell Ranger filtered matrix (`gather_mode=intersection`) or only from CellBender (`gather_mode=cellbender`, default). `gather_mode=auto` uses `cellbender` for `cell` samples and `intersection` for `nuclei` samples.
 
 This step can also use Cell Ranger inputs if `--cr_prefix` is provided or the CSV header includes `path_to_cellranger` instead of `path_to_starsolo`; Cell Ranger runs will not include Velocyto layers.
 
 This step produces:  
 * ***[output 1]:*** h5ad object with different layers
 
-### 2. `run_qc`
+### 2. `RUN_QC`
 
-This step requires the output of `gather_matrices` step which is the h5ad object with one or more layers.  
+This step requires the output of `GATHER_MATRICES` step which is the h5ad object with one or more layers.  
 
-`run_qc` step optionally runs CellTypist when the `celltypist_model` parameter is provided. If `celltypist_model` is set to "gut", the pipeline loads a curated set of gut-focused CellTypist models. Alternatively, `celltypist_model` can be a path to a custom CellTypist model. The "gut" preset includes the following models:
+`RUN_QC` step optionally runs CellTypist when the `celltypist_model` parameter is provided. If `celltypist_model` is set to "gut", the pipeline loads a curated set of gut-focused CellTypist models. Alternatively, `celltypist_model` can be a path to a custom CellTypist model. The "gut" preset includes the following models:
 *  **cecilia22_predH:** Immune populations across 20 tissues (32 cell types) (ref: [Domínguez-Conde et al, 2022](https://doi.org/10.1126/science.abl5197))
 *  **cecilia22_predL:** Immune subpopulations across 20 tissues (98 cell types) (ref: [Domínguez-Conde et al, 2022](https://doi.org/10.1126/science.abl5197))
 *  **elmentaite21_pred:** Intestinal cells from fetal, pediatric and adult gut studies (134 cell types) (ref: [Elmentaite et al, 2021](https://doi.org/10.1038/s41586-021-03852-1))
 *  **suo22_pred:** Fetal stromal and immune populations (138 cell types) (ref: [Suo et al, 2022](https://doi.org/10.1126/science.abo0510))
 *  **megagut_pred:** Pan‑GI study covering all cell types (89 cell types) (ref: [Oliver et al, 2024](https://doi.org/10.1038/s41586-024-07571-1)).
 
-After optional CellTypist annotation, `run_qc` applies the automatic QC to each sample. Three QC modes are supported and selectable via `qc_mode`:
+After optional CellTypist annotation, `RUN_QC` applies the automatic QC to each sample. Three QC modes are supported and selectable via `qc_mode`:
 * `original` mode uses the main automatic QC logic (summarised [here](https://teichlab.github.io/sctk/notebooks/automatic_qc.html)). It (i) computes the eight QC metrics, (ii) builds a QC embedding (PCA → neighbors → UMAP → clustering), then (iii) loops over mitochondrial upper bounds (20, 50, 80). For each bound it refits Gaussian Mixture Models (GMMs) for four core metrics (n_counts, n_genes, percent_mito, percent_spliced) (default thresholds for these four core metrics differ if the sample is single-nuc `nuclei` or single-cell `cell`) to derive sample‑specific pass ranges, assigns per‑cell pass/fail across all required metrics, and calls clusters good if ≥50% of their cells pass (via `min_frac`). The loop produces cellwise and clusterwise pass flags per mito threshold; final summary columns (`pass_auto_filter`, `good_qc_cluster`) encode the most stringent (lowest mito) threshold each cell/cluster still satisfies (smaller value = stricter pass).
 * `multires` mode keeps the same metric computation and initial QC embedding but fixes the mitochondrial bound at 20 (no mito loop). It runs the GMM cellwise QC once to obtain `cell_passed_qc`, then performs multi‑resolution clustering (grid 0.1–1.0) applying clusterwise QC at each resolution. From these runs it records, for every cell, a `consensus_fraction` (fraction of resolutions where its cluster passes) and selects a consensus cut‑off that maximizes the Jaccard overlap of failing cells versus the cellwise GMM calls (explicit search over unique consensus_fraction values). Cells with consensus_fraction ≥ chosen threshold become `consensus_passed_qc`; a degeneracy guard forces all False if the fractions carry no signal, and an additional `keep_multires` flag rescues high‑agreement cells controlled by `--consensus_floor` or cluster passes. This yields per‑cell QC flags less sensitive to one arbitrary clustering resolution.
 * `combined` mode nests the multi‑resolution procedure inside the mitochondrial loop (20, 50, 80). For each mito bound it refits the GMMs (adjusting percent_mito upper limit), performs cellwise QC (`good_qc_cell_mitoX`), runs multi‑resolution cluster QC (producing `good_qc_cluster_mitoX`, `consensus_fraction_mitoX`), searches a consensus threshold (same Jaccard strategy) to define `consensus_passed_qc_mitoX`, and applies the `--consensus_floor` consensus fraction floor plus degeneracy checks. Pass propagation merges stricter passes upward (20 → 50 → 80) and collapses to numeric summaries (`pass_auto_filter`, `consensus_pass_auto_filter`) representing the most stringent mitochondrial window retained. This delivers robust QC calls across both clustering resolution and mitochondrial burden.
 
-A few more details on `run_qc` step:
+A few more details on `RUN_QC` step:
 - Thresholds for the four core metrics (n_counts, n_genes, percent_mito, percent_spliced) to use in GMM are predefined in this step. Different thresholds are used if a sample is single-nuc `nuclei `or single-cell `cell`.
 - Behaviour of GMM can be modified using `gmm_cutoff` option: `inner` is the default one and uses closest points, and `outer` uses furthest points.
 
@@ -452,29 +452,29 @@ This step produces [output 2] and [output 3]:
     * coloured by pass_auto_filter
     * coloured by the probability of a CellTypist prediction using the first model (cecilia22_predH)
 
-### 3. `find_doublets`  
+### 3. `FIND_DOUBLETS`  
 
-This step requires the output of `run_qc` step which is the h5ad object with postqc columns.  
+This step requires the output of `RUN_QC` step which is the h5ad object with postqc columns.  
 
-`find_doublets` step runs [scrublet](https://github.com/swolock/scrublet) on the h5ad object and annotates the doublet scores to cells. This step runs in parallel with step 4 for efficiency.
+`FIND_DOUBLETS` step runs [scrublet](https://github.com/swolock/scrublet) on the h5ad object and annotates the doublet scores to cells. This step runs in parallel with step 4 for efficiency.
 
 This step produces:  
 * ***[output 4]:*** CSV file with scrublet scores for each cell barcode for each sample.
 
-### 4. `pool_all`  
+### 4. `POOL_ALL`  
 
-This step requires the outputs of `run_qc` step from all the samples.  
+This step requires the outputs of `RUN_QC` step from all the samples.  
 
-`pool_all` step combines all of the objects produced in `run_qc` step in a single h5ad object.
+`POOL_ALL` step combines all of the objects produced in `RUN_QC` step in a single h5ad object.
 
 This step produces:
 * ***[output 5]:*** CSV file with QC cutoffs from all samples as CSV
 
-### 5. `finalize_qc`  
+### 5. `FINALIZE_QC`  
 
-This step requires the h5ad output from `pool_all` and the scrublet CSV outputs from `find_doublets`.
+This step requires the h5ad output from `POOL_ALL` and the scrublet CSV outputs from `FIND_DOUBLETS`.
 
-`finalize_qc` computes sample‑level QC summaries, adds scrublet scores (and optional cell‑level metadata), and removes bad‑QC cells/samples according to the selected QC mode.
+`FINALIZE_QC` computes sample‑level QC summaries, adds scrublet scores (and optional cell‑level metadata), and removes bad‑QC cells/samples according to the selected QC mode.
 
 This step produces [output 6], [output 7], [output 8]:
 * ***[output 6]:*** pooled h5ad object before filtering
@@ -484,10 +484,10 @@ This step produces [output 6], [output 7], [output 8]:
   * histogram of log of samples that have passQC_count20, passQC_count50 and passQC_count80 columns True
 * ***[output 9]:*** CSV with percentages of the cells passed QC for each test
 
-### 6. `integrate`  
+### 6. `INTEGRATE`  
 
-This step requires the h5ad object from `finalize_qc` step.
-`integrate` applies scVI integration to the filtered pooled object using `--batch_key` as the batch key, and `log1p_n_counts` and `percent_mito` as continuous covariates.
+This step requires the h5ad object from `FINALIZE_QC` step.
+`INTEGRATE` applies scVI integration to the filtered pooled object using `--batch_key` as the batch key, and `log1p_n_counts` and `percent_mito` as continuous covariates.
 
 The integration script keeps memory lower by opening the input H5AD in backed mode, reading only the retained cells and selected HVGs for scVI training, then re-reading the original object at the end to write a full-gene integrated output. The output keeps all genes for retained cells and adds the scVI embedding, neighbours, UMAP, and HVG annotations.
 
@@ -510,18 +510,18 @@ This step produces:
 
 ## Different steps for `subset` mode
 
-### 2a. `subset_object` (`subset` mode only)
+### 2a. `SUBSET_OBJECT` (`subset` mode only)
 
 This step requires the Cell Ranger outputs specified by the `--cr_prefix` parameter and a CSV file containing the subsetting cutoffs provided via the `--limits_csv` parameter.
 
-The `subset_object` step is exclusive to the `subset` mode and replaces the `run_qc` step from the main pipeline. Unlike the main pipeline, it does not execute the automatic QC algorithm, which is a core component of the scAutoQC pipeline. Instead, it calculates QC metrics and subsets the data based on the cutoffs defined in the `--limits_csv` parameter.
+The `SUBSET_OBJECT` step is exclusive to the `subset` mode and replaces the `RUN_QC` step from the main pipeline. Unlike the main pipeline, it does not execute the automatic QC algorithm, which is a core component of the scAutoQC pipeline. Instead, it calculates QC metrics and subsets the data based on the cutoffs defined in the `--limits_csv` parameter.
 
 This step produces:
 * ***[output 2]:*** an h5ad object with QC metrics.
 
-### 5a. `finalize_qc_basic` (`subset` mode only)
+### 5a. `FINALIZE_QC_BASIC` (`subset` mode only)
 
-This step requires the h5ad output from the `pool_all` step and the scrublet CSV outputs from the `find_doublets` step.
+This step requires the h5ad output from the `POOL_ALL` step and the scrublet CSV outputs from the `FIND_DOUBLETS` step.
 
 The `add_metadata_basic` step is also exclusive to the `subset` mode and replaces the `add_metadata` step from the main pipeline. The key differences are that it does not perform QC scoring per sample and does not remove any cells or samples.
 

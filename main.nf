@@ -2,7 +2,7 @@
 
 nextflow.enable.dsl=2
 
-process gather_matrices {
+process GATHER_MATRICES {
 
   tag "${samp}"
 
@@ -24,7 +24,7 @@ process gather_matrices {
   """
 }
 
-process run_qc {
+process RUN_QC {
 
   tag "${samp}"
 
@@ -45,7 +45,7 @@ process run_qc {
   """
 }
 
-process subset_object {
+process SUBSET_OBJECT {
 
   tag "${samp}"
 
@@ -63,7 +63,7 @@ process subset_object {
   """
 }
 
-process find_doublets {
+process FIND_DOUBLETS {
 
   tag "${samp}"
 
@@ -90,7 +90,7 @@ process find_doublets {
 }
 
 
-process pool_all {
+process POOL_ALL {
 
   publishDir "${launchDir}/scautoqc-results-${params.project_tag}/", pattern: '*.csv', mode: 'copy'
 
@@ -119,7 +119,7 @@ process pool_all {
   """
 }
 
-process finalize_qc {
+process FINALIZE_QC {
 
   publishDir "${launchDir}/scautoqc-results-${params.project_tag}/", pattern: '*.h5ad', mode: 'copy'
   publishDir "${launchDir}/scautoqc-results-${params.project_tag}/5_6_qc_plots_overall", pattern: '*.png', mode: 'copy'
@@ -151,7 +151,7 @@ process finalize_qc {
   """
 }
 
-process finalize_qc_basic {
+process FINALIZE_QC_BASIC {
 
   publishDir "${launchDir}/scautoqc-results-${params.project_tag}/", pattern: '*.h5ad', mode: 'copy'
 
@@ -178,7 +178,7 @@ process finalize_qc_basic {
   """
 }
 
-// Shared command for integrate (scVI, GPU) and embed (PCA/UMAP only, CPU)
+// Shared command for INTEGRATE (scVI, GPU) and EMBED (PCA/UMAP only, CPU)
 def integrationCommand(name, batch_key, subset_key, subset_values, hvg_batch_key, obj) {
   def args = [
     "--obj ${obj}",
@@ -195,7 +195,7 @@ def integrationCommand(name, batch_key, subset_key, subset_values, hvg_batch_key
 }
 
 // Named rows publish to 6_integration/<name>/; the unnamed default keeps the old layout
-process integrate {
+process INTEGRATE {
 
   tag "${name ?: 'default'}"
 
@@ -223,7 +223,7 @@ process integrate {
   """
 }
 
-process embed {
+process EMBED {
 
   tag "${name ?: 'default'}"
 
@@ -310,8 +310,8 @@ workflow run_integrations {
     scvi: it[1]
     pca: true
   }
-  integrate(split.scvi)
-  embed(split.pca)
+  INTEGRATE(split.scvi)
+  EMBED(split.pca)
 }
 
 // Find a sample's filtered Cell Ranger matrix. `dir` can be a `count` output folder,
@@ -410,24 +410,24 @@ def createInputChannels(samplefile) {
 workflow all {
   def samples = createInputChannels("${params.SAMPLEFILE}")
 
-  gather_matrices(samples.samp, samples.cr_gene, samples.cr_velo, samples.cb_h5, samples.cell_or_nuclei)
-  run_qc(gather_matrices.out.obj)
-  find_doublets(run_qc.out.samp_obj)
+  GATHER_MATRICES(samples.samp, samples.cr_gene, samples.cr_velo, samples.cb_h5, samples.cell_or_nuclei)
+  RUN_QC(GATHER_MATRICES.out.obj)
+  FIND_DOUBLETS(RUN_QC.out.samp_obj)
 
-  def samp_collected = run_qc.out.samp_obj.collect(){ it[0] }
+  def samp_collected = RUN_QC.out.samp_obj.collect(){ it[0] }
   def numSamples = samp_collected.map { it.size() }
 
-  pool_all(samp_collected, run_qc.out.samp_obj.collect() { it[1] }, run_qc.out.samp_obj.collect() { it[2] }, numSamples)
-  finalize_qc(pool_all.out.obj, find_doublets.out.collect(){ it[1] }, pool_all.out.numSamples)
-  run_integrations(rowsForObject(finalize_qc.out.obj))
+  POOL_ALL(samp_collected, RUN_QC.out.samp_obj.collect() { it[1] }, RUN_QC.out.samp_obj.collect() { it[2] }, numSamples)
+  FINALIZE_QC(POOL_ALL.out.obj, FIND_DOUBLETS.out.collect(){ it[1] }, POOL_ALL.out.numSamples)
+  run_integrations(rowsForObject(FINALIZE_QC.out.obj))
 }
 
 workflow only_qc {
   def samples = createInputChannels("${params.SAMPLEFILE}")
 
-  gather_matrices(samples.samp, samples.cr_gene, samples.cr_velo, samples.cb_h5, samples.cell_or_nuclei)
-  run_qc(gather_matrices.out.obj)
-  find_doublets(run_qc.out.samp_obj)
+  GATHER_MATRICES(samples.samp, samples.cr_gene, samples.cr_velo, samples.cb_h5, samples.cell_or_nuclei)
+  RUN_QC(GATHER_MATRICES.out.obj)
+  FIND_DOUBLETS(RUN_QC.out.samp_obj)
 }
 
 workflow after_qc {
@@ -442,23 +442,23 @@ workflow after_qc {
        .ifEmpty([file("${projectDir}/bin/subset.py")])
   def scrublets = Channel.fromPath("${params.scrublet_path}/*.csv").collect()
 
-  pool_all(samp_collected, objects, ranges, numSamples)
-  finalize_qc(pool_all.out.obj, scrublets, pool_all.out.numSamples)
-  run_integrations(rowsForObject(finalize_qc.out.obj))
+  POOL_ALL(samp_collected, objects, ranges, numSamples)
+  FINALIZE_QC(POOL_ALL.out.obj, scrublets, POOL_ALL.out.numSamples)
+  run_integrations(rowsForObject(FINALIZE_QC.out.obj))
 }
 
 workflow until_integrate {
   def samples = createInputChannels("${params.SAMPLEFILE}")
 
-  gather_matrices(samples.samp, samples.cr_gene, samples.cr_velo, samples.cb_h5, samples.cell_or_nuclei)
-  run_qc(gather_matrices.out.obj)
-  find_doublets(run_qc.out.samp_obj)
+  GATHER_MATRICES(samples.samp, samples.cr_gene, samples.cr_velo, samples.cb_h5, samples.cell_or_nuclei)
+  RUN_QC(GATHER_MATRICES.out.obj)
+  FIND_DOUBLETS(RUN_QC.out.samp_obj)
 
-  def samp_collected = run_qc.out.samp_obj.collect(){ it[0] }
+  def samp_collected = RUN_QC.out.samp_obj.collect(){ it[0] }
   def numSamples = samp_collected.map { it.size() }
 
-  pool_all(samp_collected, run_qc.out.samp_obj.collect() { it[1] }, run_qc.out.samp_obj.collect() { it[2] }, numSamples)
-  finalize_qc(pool_all.out.obj, find_doublets.out.collect(){ it[1] }, pool_all.out.numSamples)
+  POOL_ALL(samp_collected, RUN_QC.out.samp_obj.collect() { it[1] }, RUN_QC.out.samp_obj.collect() { it[2] }, numSamples)
+  FINALIZE_QC(POOL_ALL.out.obj, FIND_DOUBLETS.out.collect(){ it[1] }, POOL_ALL.out.numSamples)
 }
 
 workflow only_integrate {
@@ -492,15 +492,15 @@ workflow subset {
        .splitCsv (header: false) 
        .flatten()
        .set {samples}
-  subset_object(samples)
+  SUBSET_OBJECT(samples)
 
-  find_doublets(subset_object.out.samp_obj)
+  FIND_DOUBLETS(SUBSET_OBJECT.out.samp_obj)
 
-  def samp_collected = subset_object.out.samp_obj.collect(){ it[0] }
+  def samp_collected = SUBSET_OBJECT.out.samp_obj.collect(){ it[0] }
   def numSamples = samp_collected.map { it.size() }
 
-  pool_all(samp_collected, subset_object.out.samp_obj.collect() { it[1] }, subset_object.out.samp_obj.collect() { it[2] }, numSamples)
-  finalize_qc_basic(pool_all.out, find_doublets.out.collect(){ it[1] }, pool_all.out.numSamples)
+  POOL_ALL(samp_collected, SUBSET_OBJECT.out.samp_obj.collect() { it[1] }, SUBSET_OBJECT.out.samp_obj.collect() { it[2] }, numSamples)
+  FINALIZE_QC_BASIC(POOL_ALL.out, FIND_DOUBLETS.out.collect(){ it[1] }, POOL_ALL.out.numSamples)
 }
 
 workflow subset_new {
@@ -511,14 +511,14 @@ workflow subset_new {
        .splitCsv (header: false) 
        .flatten()
        .set {samples}
-  subset_object(samples)
+  SUBSET_OBJECT(samples)
 
-  for_doubs = subset_object.out.samp_obj.map { it + [ opt_file ] }
-  find_doublets(for_doubs)
-  
-  def samp_collected = subset_object.out.samp_obj.collect(){ it[0] }
+  for_doubs = SUBSET_OBJECT.out.samp_obj.map { it + [ opt_file ] }
+  FIND_DOUBLETS(for_doubs)
+
+  def samp_collected = SUBSET_OBJECT.out.samp_obj.collect(){ it[0] }
   def numSamples = samp_collected.map { it.size() }
-  
-  pool_all(samp_collected, subset_object.out.samp_obj.collect() { it[1] }, opt_file, numSamples)
-  finalize_qc_basic(pool_all.out.obj, find_doublets.out.collect(){ it[1] }, pool_all.out.numSamples)
+
+  POOL_ALL(samp_collected, SUBSET_OBJECT.out.samp_obj.collect() { it[1] }, opt_file, numSamples)
+  FINALIZE_QC_BASIC(POOL_ALL.out.obj, FIND_DOUBLETS.out.collect(){ it[1] }, POOL_ALL.out.numSamples)
 }
