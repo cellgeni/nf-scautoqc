@@ -89,7 +89,14 @@ def find_filtered_matrix(root_dir, sid):
         for name in FILTERED_NAMES:
             if (d / name).exists():
                 return str(d / name)
-    raise FileNotFoundError(f"No filtered Cell Ranger matrix for sample '{sid}' in {', '.join(map(str, dirs))}")
+    # Count folders in a custom layout (e.g. <sample>/scrna/filtered_feature_bc_matrix): search below the sample folder
+    if not per_sample_roots:
+        for dirpath, dirnames, filenames in os.walk(root_dir):
+            dirnames.sort()
+            for name in FILTERED_NAMES:
+                if name in dirnames or name in filenames:
+                    return os.path.join(dirpath, name)
+    raise FileNotFoundError(f"No filtered Cell Ranger matrix for sample '{sid}' in {', '.join(map(str, dirs))} or below {root_dir}")
 
 
 def main(args):

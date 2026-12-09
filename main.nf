@@ -488,37 +488,24 @@ workflow only_integrate {
 }
 
 workflow subset {
-  Channel.fromPath("${params.SAMPLEFILE}")
-       .splitCsv (header: false) 
+  // SUBSET_OBJECT writes no per-sample QC thresholds; this file fills that input slot of FIND_DOUBLETS and POOL_ALL
+  def no_thresholds = file("$projectDir/bin/subset.py")
+
+  def samples = Channel.fromPath("${params.SAMPLEFILE}")
+       .splitCsv(header: false)
        .flatten()
-       .set {samples}
   SUBSET_OBJECT(samples)
 
-  FIND_DOUBLETS(SUBSET_OBJECT.out.samp_obj)
+  FIND_DOUBLETS(SUBSET_OBJECT.out.samp_obj.map { it + [ no_thresholds ] })
 
   def samp_collected = SUBSET_OBJECT.out.samp_obj.collect(){ it[0] }
   def numSamples = samp_collected.map { it.size() }
 
-  POOL_ALL(samp_collected, SUBSET_OBJECT.out.samp_obj.collect() { it[1] }, SUBSET_OBJECT.out.samp_obj.collect() { it[2] }, numSamples)
-  FINALIZE_QC_BASIC(POOL_ALL.out, FIND_DOUBLETS.out.collect(){ it[1] }, POOL_ALL.out.numSamples)
+  POOL_ALL(samp_collected, SUBSET_OBJECT.out.samp_obj.collect() { it[1] }, no_thresholds, numSamples)
+  FINALIZE_QC_BASIC(POOL_ALL.out.obj, FIND_DOUBLETS.out.collect(){ it[1] }, POOL_ALL.out.numSamples)
 }
 
+// Old name of `subset`, kept for existing run scripts
 workflow subset_new {
-  params.rng = "$projectDir/bin/subset.py"
-  opt_file = file(params.rng)
-
-  Channel.fromPath("${params.SAMPLEFILE}")
-       .splitCsv (header: false) 
-       .flatten()
-       .set {samples}
-  SUBSET_OBJECT(samples)
-
-  for_doubs = SUBSET_OBJECT.out.samp_obj.map { it + [ opt_file ] }
-  FIND_DOUBLETS(for_doubs)
-
-  def samp_collected = SUBSET_OBJECT.out.samp_obj.collect(){ it[0] }
-  def numSamples = samp_collected.map { it.size() }
-
-  POOL_ALL(samp_collected, SUBSET_OBJECT.out.samp_obj.collect() { it[1] }, opt_file, numSamples)
-  FINALIZE_QC_BASIC(POOL_ALL.out.obj, FIND_DOUBLETS.out.collect(){ it[1] }, POOL_ALL.out.numSamples)
+  subset()
 }

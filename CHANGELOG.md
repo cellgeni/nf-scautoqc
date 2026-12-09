@@ -21,6 +21,8 @@
 
 #### ➤ Fixes
 - On Sanger, the integration step passes the GPU to the Singularity container again (`--nv`). Since 26-177 it was dropped, so scVI ran on CPU even on GPU hosts.
+- `-entry subset` works again: it now runs the same steps as `subset_new`, which stays as an alias. Before, it passed the wrong inputs to `FIND_DOUBLETS`, `POOL_ALL` and `FINALIZE_QC_BASIC` and failed.
+- In `subset` mode, a filtered matrix below the sample folder (e.g. `<sample>/scrna/filtered_feature_bc_matrix`) is found again, as before the Cell Ranger multi lookup was added.
 
 #### ➤ Process names
 - Process names are now uppercase (`GATHER_MATRICES`, `RUN_QC`, `SUBSET_OBJECT`, `FIND_DOUBLETS`, `POOL_ALL`, `FINALIZE_QC`, `FINALIZE_QC_BASIC`, `INTEGRATE`, `EMBED`), following the nf-core convention. Custom configs that use `withName:` selectors with the old lowercase names need updating. Because the process name is part of the task hash, `-resume` from a run made before this change re-runs every step.
