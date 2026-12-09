@@ -1,6 +1,6 @@
 # Changelog
 
-### Unreleased
+### 26-343
 
 ⚠️ Note: this release requires Nextflow `>=24.04.0, <26.04.0`. Nextflow 26.04 and later default to the strict syntax parser, which rejects `-entry` and the config functions used here; support for it is planned for a later release.
 
@@ -23,6 +23,7 @@
 - On Sanger, the integration step passes the GPU to the Singularity container again (`--nv`). Since 26-177 it was dropped, so scVI ran on CPU even on GPU hosts.
 - `-entry subset` works again: it now runs the same steps as `subset_new`, which stays as an alias. Before, it passed the wrong inputs to `FIND_DOUBLETS`, `POOL_ALL` and `FINALIZE_QC_BASIC` and failed.
 - In `subset` mode, a filtered matrix below the sample folder (e.g. `<sample>/scrna/filtered_feature_bc_matrix`) is found again, as before the Cell Ranger multi lookup was added.
+- Doublet detection now runs on every sample. Before, a sample with counts in fewer than 20% of genes (common for 10x Flex probe-set data) skipped Scrublet without writing its output, and `FIND_DOUBLETS` failed.
 
 #### ➤ Process names
 - Process names are now uppercase (`GATHER_MATRICES`, `RUN_QC`, `SUBSET_OBJECT`, `FIND_DOUBLETS`, `POOL_ALL`, `FINALIZE_QC`, `FINALIZE_QC_BASIC`, `INTEGRATE`, `EMBED`), following the nf-core convention. Custom configs that use `withName:` selectors with the old lowercase names need updating. Because the process name is part of the task hash, `-resume` from a run made before this change re-runs every step.
